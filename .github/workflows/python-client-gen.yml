@@ -8,7 +8,6 @@ on:
         type: string
 
 env:
-  OPENAPI_REPO: lsanarchist/openapi
   NEW_BRANCH: openapi-${{ github.event.inputs.openapi_short_sha }}/clientgen
 
 jobs:
@@ -25,27 +24,14 @@ jobs:
           current_sha=$(cat DO_OPENAPI_COMMIT_SHA.txt)
           echo "current_sha=$current_sha" >> $GITHUB_ENV
           target_sha=${{ github.event.inputs.openapi_short_sha }}
-          cat > changelist.md <<EOF
-          ## Changelist
-          
-          Current commit: ${{ env.OPENAPI_REPO }}@$current_sha
-          Target commit: ${{ env.OPENAPI_REPO }}@$target_sha
-          
-          * fork-only validation harness
-          EOF
+          scripts/openapi_changelist.sh $current_sha $target_sha > changelist.md
 
       - name: Removes all generated code
         run: make clean
 
       - name: Download spec file and Update DO_OPENAPI_COMMIT_SHA.txt
         run: |
-          cat > DigitalOcean-public.v2.yaml <<'EOF'
-          openapi: 3.0.0
-          info:
-            title: Fork Validation Spec
-            version: 0.0.1
-          paths: {}
-          EOF
+          curl --fail https://api-engineering.nyc3.digitaloceanspaces.com/spec-ci/DigitalOcean-public-${{ github.event.inputs.openapi_short_sha }}.v2.yaml -o DigitalOcean-public.v2.yaml
           echo ${{ github.event.inputs.openapi_short_sha }} > DO_OPENAPI_COMMIT_SHA.txt
         env:
           GH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
@@ -70,12 +56,10 @@ jobs:
           installer-parallel: false
 
       - name: Generate Python client
-        run: |
-          printf '%s\n' "fork validation ${GITHUB_RUN_ID}" > validation-marker.txt
+        run: make generate
 
       - name: Generate Python client documentation
-        run: |
-          printf '%s\n' "fork validation docs ${GITHUB_RUN_ID}" > validation-docs-marker.txt
+        run: make generate-docs
 
       - name: Add and commit changes
         id: add-commit-changes
@@ -85,7 +69,7 @@ jobs:
           git config --global user.name "API Engineering"
           git add .
           git commit -m "[bot] Updated client based on ${{ env.NEW_BRANCH }}"
-          git push --set-upstream origin ${{ env.NEW_BRANCH }} || true
+          git push --set-upstream origin ${{ env.NEW_BRANCH }}
         env:
           GH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
 
@@ -99,7 +83,7 @@ jobs:
 
       - name: Set pr_title outputs 
         id: pr_title_var
-        run: echo "PR_TITLE=$(gh pr list --search "${{ github.event.inputs.openapi_short_sha }}" --json title --jq '.[0].title' --repo ${{ env.OPENAPI_REPO }} --state merged)" >> $GITHUB_OUTPUT
+        run: echo "PR_TITLE=$(gh pr list --search "${{ github.event.inputs.openapi_short_sha }}" --json title --jq '.[0].title' --repo digitalocean/openapi --state merged)" >> $GITHUB_OUTPUT
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Check pr_title outputs 
@@ -119,7 +103,7 @@ jobs:
           cat pr_body.md
 
           gh pr create \
-            --title "[bot] $TITLE: Re-Generated From $OPENAPI_REPO@$TARGET" \
+            --title "[bot] $TITLE: Re-Generated From digitalocean/openapi@$TARGET" \
             --body-file pr_body.md \
             --head "${{ env.NEW_BRANCH }}" \
             -r digitalocean/api-cli
